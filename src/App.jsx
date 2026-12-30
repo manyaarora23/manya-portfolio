@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { constellationInfo, sections } from './scene/sections'
+import { ENTRY_DURATION, REVEAL_DURATION, advanceApproach } from './scene/cameraMotion'
 import './App.css'
 
 const SceneCanvas = lazy(() => import('./scene/SceneCanvas'))
@@ -13,7 +14,7 @@ function CelestialMark() {
   </svg>
 }
 
-function SectionPanel({ selected, onClose, onNext }) {
+function SectionPanel({ selected, onClose, onNext, optical = false }) {
   const close = useRef(null)
   useEffect(() => { close.current?.focus() }, [selected])
   return <aside className="section-panel" role="dialog" aria-labelledby="section-title">
@@ -27,8 +28,8 @@ function SectionPanel({ selected, onClose, onNext }) {
     <p>{constellationInfo[selected].description}</p>
     <button className="text-action" type="button" onClick={onClose}>Return to the sky <span>↗</span></button>
     <div className="panel-next">
-      <button type="button" disabled={selected === 0} onClick={() => onNext(-1)} aria-label="Previous section">←</button>
-      <button type="button" onClick={() => onNext(1)} aria-label={selected === sections.length - 1 ? 'Return to starting view' : 'Next section'}>→</button>
+      <button type="button" disabled={!optical && selected === 0} onClick={() => onNext(-1)} aria-label="Previous section">←</button>
+      <button type="button" onClick={() => onNext(1)} aria-label={!optical && selected === sections.length - 1 ? 'Return to starting view' : 'Next section'}>→</button>
     </div>
   </aside>
 }
@@ -54,10 +55,69 @@ function App() {
   const [failed, setFailed] = useState(false)
   const [indexOpen, setIndexOpen] = useState(false)
   const [returnToOrigin, setReturnToOrigin] = useState(0)
+  const [opticalIndex, setOpticalIndex] = useState(0)
+  const [opticalPanel, setOpticalPanel] = useState(false)
+  const [scrollProgress, setScrollProgress] = useState(null)
+  const progressRef = useRef(null)
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const indexButton = useRef(null)
+  const telescopeButton = useRef(null)
+  const opticalExit = useRef(null)
+  const opticalRead = useRef(null)
+  const previousMode = useRef('entrance')
+  const previousOpticalPanel = useRef(false)
   const navigation = useRef({ phase, selected, step: null })
+  useEffect(() => {
+    if (phase === 'telescope' && previousMode.current !== 'telescope') opticalExit.current?.focus()
+    if (phase === 'ready' && previousMode.current === 'telescope') telescopeButton.current?.focus()
+    if (phase === 'telescope' && !opticalPanel && previousOpticalPanel.current) opticalRead.current?.focus()
+    previousMode.current = phase
+    previousOpticalPanel.current = opticalPanel
+  }, [phase, opticalPanel])
   const onFailure = useCallback(() => setFailed(true), [])
+  const updateProgress = useCallback(value => {
+    progressRef.current = value
+    setScrollProgress(value)
+  }, [])
+  const openTelescope = useCallback(() => {
+    updateProgress(null)
+    setOpticalIndex(0)
+    setIndexOpen(false)
+    setOpticalPanel(false)
+    setPhase('telescope')
+  }, [updateProgress])
+  const exitTelescope = useCallback(() => {
+    updateProgress(null)
+    setOpticalPanel(false)
+    setSelected(null)
+    setPhase('ready')
+  }, [updateProgress])
+  const approach = useCallback(distance => {
+    const next = advanceApproach(progressRef.current ?? 0, distance)
+    updateProgress(next === 0 ? null : next)
+    if (next === 1) {
+      setOpticalIndex(0)
+      setIndexOpen(false)
+      setOpticalPanel(false)
+      setPhase('telescope')
+    }
+    return next
+  }, [updateProgress])
+  const rewind = useCallback(distance => {
+    setOpticalPanel(false)
+    setSelected(null)
+    setPhase('ready')
+    const next = advanceApproach(1, -Math.abs(distance))
+    updateProgress(next === 0 ? null : next)
+  }, [updateProgress])
+  const openOpticalPanel = () => {
+    setSelected(opticalIndex)
+    setOpticalPanel(true)
+  }
+  const stepOptical = useCallback(direction => {
+    setOpticalIndex(index => (index + direction + sections.length) % sections.length)
+    if (opticalPanel) setSelected(index => (index + direction + sections.length) % sections.length)
+  }, [opticalPanel])
   const skip = useCallback(() => {
     setPhase('ready')
     try { localStorage.setItem('manya-visited', 'true') } catch { /* Storage may be unavailable. */ }
@@ -78,34 +138,50 @@ function App() {
   }, [closeSection])
   const step = useCallback(direction => {
     if (phase === 'ready') {
-      if (direction > 0) select(0)
+      if (direction > 0) {
+        if (failed) select(0)
+        else openTelescope()
+      }
+    } else if (phase === 'telescope') {
+      const next = opticalIndex + direction
+      if (next < 0) rewind(120)
+      else if (next >= sections.length) exitTelescope()
+      else stepOptical(direction)
     } else if (phase === 'section' && selected !== null) {
       const next = selected + direction
       if (next < 0) closeSection()
       else if (next < sections.length) select(next)
       else finishTraversal()
     }
-  }, [phase, selected, select, closeSection, finishTraversal])
-  useEffect(() => { navigation.current = { phase, selected, step } }, [phase, selected, step])
+  }, [phase, selected, select, closeSection, finishTraversal, failed, openTelescope, opticalIndex, rewind, exitTelescope, stepOptical])
+  useEffect(() => {
+    navigation.current = { phase, selected, step, approach, rewind, failed, opticalIndex }
+  }, [phase, selected, step, approach, rewind, failed, opticalIndex])
   useEffect(() => {
     let total = 0, locked = false, timer
     const wheel = event => {
-      if (event.ctrlKey || !['ready', 'section'].includes(navigation.current.phase)) return
+      if (event.ctrlKey || !['ready', 'section', 'telescope'].includes(navigation.current.phase)) return
       event.preventDefault()
       clearTimeout(timer)
       timer = setTimeout(() => { total = 0; locked = false }, 250)
       if (locked) return
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1)
+      const nav = navigation.current
+      if (nav.phase === 'ready' && !nav.failed) {
+        if (nav.approach(delta) === 1) locked = true
+        return
+      }
       if (Math.sign(delta) !== Math.sign(total)) total = 0
       total += delta
       if (Math.abs(total) >= 55) {
-        navigation.current.step(Math.sign(total))
+        if (nav.phase === 'telescope' && nav.opticalIndex === 0 && total < 0) nav.rewind(total)
+        else nav.step(Math.sign(total))
         locked = true
         total = 0
       }
     }
     const pages = event => {
-      if (!['ready', 'section'].includes(navigation.current.phase)) return
+      if (!['ready', 'section', 'telescope'].includes(navigation.current.phase)) return
       if (event.key === 'PageDown' || event.key === 'PageUp') {
         event.preventDefault()
         if (!event.repeat) navigation.current.step(event.key === 'PageDown' ? 1 : -1)
@@ -133,20 +209,28 @@ function App() {
   useEffect(() => {
     const key = event => {
       if (event.key === 'Escape') {
-        if (phase === 'section') closeSection()
+        if (phase === 'telescope' && opticalPanel) { setOpticalPanel(false); setSelected(null) }
+        else if (phase === 'telescope') exitTelescope()
+        else if (phase === 'section') closeSection()
         else if (indexOpen) setIndexOpen(false)
         else if (phase === 'opening' || phase === 'tour') skip()
+      }
+      if (phase === 'telescope' && !opticalPanel && event.target.tagName !== 'SELECT' &&
+        ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        event.preventDefault()
+        if (!event.repeat) stepOptical(event.key === 'ArrowLeft' ? -1 : 1)
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [phase, indexOpen, closeSection, skip])
+  }, [phase, indexOpen, closeSection, skip, opticalPanel, exitTelescope, stepOptical])
 
   const enter = () => {
     if (reduced || failed) skip()
     else setPhase('opening')
   }
   const replay = () => {
+    updateProgress(null)
     setSelected(null)
     setIndexOpen(false)
     setPhase('entrance')
@@ -154,20 +238,20 @@ function App() {
   let returning = false
   try { returning = localStorage.getItem('manya-visited') === 'true' } catch { /* Storage may be unavailable. */ }
   const inside = phase === 'ready' || phase === 'section'
-  const chapter = { entrance: 'The entrance', opening: 'Through the doors', tour: 'The panoramic reveal', ready: 'The interactive universe', section: 'The interactive universe' }[phase]
+  const chapter = { entrance: 'The corridor', opening: 'Doors and staircase', tour: 'The observatory', ready: 'The interactive universe', section: 'The interactive universe' }[phase]
 
-  return <main className={`experience phase-${phase} ${reduced ? 'reduced-motion' : ''}`}>
+  return <main className={`experience phase-${phase} ${scrollProgress > .15 && phase === 'ready' ? 'is-approaching' : ''} ${reduced ? 'reduced-motion' : ''}`}>
     {failed ? <FallbackScene phase={phase} onSelect={select} /> :
       <Suspense fallback={<div className="scene-loading" role="status">Preparing the observatory</div>}>
-        <SceneCanvas phase={phase} setPhase={setPhase} selected={selected} onSelect={select} onStep={step} returnToOrigin={returnToOrigin} reduced={reduced} onFailure={onFailure} />
+        <SceneCanvas phase={phase} setPhase={setPhase} selected={selected} onSelect={select} onStep={step} returnToOrigin={returnToOrigin} reduced={reduced} onFailure={onFailure} opticalIndex={opticalIndex} onTelescope={openTelescope} scrollProgress={scrollProgress} onApproach={approach} />
       </Suspense>}
     <div className="cinema-shade" aria-hidden="true" />
     <div className="corner-frame" aria-hidden="true"><i /><i /><i /><i /></div>
-    <header className="experience-header">
+    {phase !== 'telescope' && <header className="experience-header">
       <div className="identity"><CelestialMark /><span>Manya <small>Portfolio</small></span></div>
       {!inside ? <button className="quiet-button" onClick={skip} type="button">Skip intro <span>↗</span></button> :
         <button className="quiet-button" onClick={replay} type="button">Replay intro <span>↺</span></button>}
-    </header>
+    </header>}
 
     {phase === 'entrance' && <section className="entrance-copy">
       <div className="eyebrow"><span /> An interactive portfolio <span /></div>
@@ -179,12 +263,12 @@ function App() {
     </section>}
 
     {(phase === 'opening' || phase === 'tour') && <div className="tour-caption" aria-live="polite">
-      <div className="eyebrow"> {phase === 'opening' ? 'Entering the observatory' : 'Looking around'} </div>
-      <div className={`tour-progress ${phase}`}><span /></div>
+      <div className="eyebrow"> {phase === 'opening' ? 'Through the doors and up the stairs' : 'From the globe to the telescope'} </div>
+      <div className={`tour-progress ${phase}`} style={{ '--progress-duration': `${phase === 'opening' ? ENTRY_DURATION : REVEAL_DURATION}s` }}><span /></div>
     </div>}
 
     {inside && phase === 'ready' && <>
-      <div className="look-hint">Scroll to explore · Drag to look</div>
+      <div className="look-hint">{scrollProgress !== null ? 'Scroll to continue · Scroll up to return' : 'Scroll toward the telescope · Drag to look'}</div>
       <div className="index-wrap">
         {indexOpen && <div className="index-menu">
           <div className="eyebrow">Celestial index</div>
@@ -198,16 +282,45 @@ function App() {
     {phase === 'ready' && <button className="start-exploring" type="button" onClick={() => select(0)}>
       Start exploring <span aria-hidden="true">→</span>
     </button>}
+    {phase === 'ready' && !failed && <button ref={telescopeButton} className="telescope-action quiet-button" type="button" onClick={openTelescope}>
+      Look through telescope <span aria-hidden="true">↗</span>
+    </button>}
+    {phase === 'telescope' && <>
+      <div className="optical-header">
+        <div><span className="eyebrow">Observatory optics</span><h2>Telescope eyepiece</h2></div>
+        <button ref={opticalExit} className="quiet-button" type="button" onClick={exitTelescope}>Return to tower <span>↗</span></button>
+      </div>
+      {!opticalPanel && <>
+        <button className="optical-focal" type="button" onClick={openOpticalPanel}
+          aria-label={`Open ${constellationInfo[opticalIndex].name}, ${sections[opticalIndex]}`}>
+          <span>Open constellation ↗</span>
+        </button>
+        <div className="optical-controls">
+          <button type="button" onClick={() => stepOptical(-1)} aria-label="Previous constellation">←</button>
+          <label>
+            <span>{String(opticalIndex + 1).padStart(2, '0')} / 06</span>
+            <select value={opticalIndex} onChange={event => setOpticalIndex(Number(event.target.value))} aria-label="Choose constellation">
+              {constellationInfo.map((item, i) => <option key={item.name} value={i}>{item.name}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={() => stepOptical(1)} aria-label="Next constellation">→</button>
+          <button ref={opticalRead} className="optical-read" type="button" onClick={openOpticalPanel}>View {sections[opticalIndex]} ↗</button>
+        </div>
+      </>}
+      {!opticalPanel && <div className="optical-scroll-hint">Scroll to adjust the telescope</div>}
+      {opticalPanel && selected !== null && <SectionPanel selected={selected} optical
+        onClose={() => { setOpticalPanel(false); setSelected(null) }} onNext={stepOptical} />}
+    </>}
     {phase === 'section' && selected !== null && <SectionPanel selected={selected} onClose={closeSection} onNext={step} />}
     {phase === 'section' && <div className="section-progress" aria-label="Section navigation">
       {sections.map((name, i) => <button key={name} type="button" onClick={() => select(i)}
         aria-label={name} aria-current={selected === i ? 'step' : undefined}><span /></button>)}
       <span className="progress-hint">{selected === sections.length - 1 ? 'Scroll to return' : 'Scroll to continue'}</span>
     </div>}
-    <footer className="chapter-footer">
+    {phase !== 'telescope' && <footer className="chapter-footer">
       <span className="chapter-number">{phase === 'entrance' ? '01' : phase === 'opening' ? '02' : phase === 'tour' ? '03' : '04'}</span>
       <span className="chapter-rule" /><span>{chapter}</span>
-    </footer>
+    </footer>}
   </main>
 }
 

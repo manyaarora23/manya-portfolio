@@ -130,8 +130,7 @@
 .tour-caption { position: absolute; bottom: 12%; left: 50%; transform: translateX(-50%); width: min(280px, 70%); }
 .tour-progress { margin-top: 12px; height: 1px; background: #b6a17b55; }
 .tour-progress span { display: block; height: 100%; background: #d4b77c; transform-origin: left; }
-.tour-progress.opening span { animation: progress 5.5s linear forwards; }
-.tour-progress.tour span { animation: progress 30s linear forwards; }
+.tour-progress span { animation: progress var(--progress-duration) linear forwards; }
 @keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes copy-in { from { opacity: 0; } to { opacity: 1; } }
 
@@ -340,4 +339,95 @@
   .phase-ready .look-hint { bottom: calc(5% + 55px); }
   .phase-ready .index-wrap { bottom: 70px; }
   .start-exploring { bottom: 22px; }
+}
+
+.telescope-action {
+  position: absolute;
+  top: clamp(90px, 13vh, 145px);
+  right: clamp(32px, 5vw, 88px);
+}
+.is-approaching .telescope-action, .is-approaching .index-wrap,
+.is-approaching .start-exploring, .is-approaching .chapter-footer { display: none; }
+.is-approaching .look-hint { bottom: 5%; }
+.phase-telescope .canvas-host canvas { touch-action: none; }
+.optical-scroll-hint {
+  position: absolute;
+  bottom: calc(clamp(18px, 4vh, 48px) + 47px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: #c5b899;
+  font-size: 11px;
+  letter-spacing: .05em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.phase-telescope .cinema-shade, .phase-telescope .corner-frame { display: none; }
+.optical-header {
+  position: absolute;
+  top: clamp(24px, 5vh, 60px);
+  left: clamp(24px, 5vw, 80px);
+  right: clamp(24px, 5vw, 80px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+}
+.optical-header button { pointer-events: auto; }
+.optical-header .eyebrow { display: block; font-size: 9px; }
+.optical-header h2 { margin: 5px 0 0; color: #e5d3ad; font: 400 clamp(20px, 2.5vw, 36px)/1 Georgia, serif; }
+.optical-focal {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(52vw, 52vh);
+  height: min(52vw, 52vh);
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.optical-focal span {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #e1c895;
+  white-space: nowrap;
+  font-size: 11px;
+  opacity: 0;
+}
+.optical-focal:hover span, .optical-focal:focus-visible span { opacity: 1; }
+.optical-controls {
+  position: absolute;
+  bottom: clamp(18px, 4vh, 48px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #dfc89e;
+  white-space: nowrap;
+}
+.optical-controls button, .optical-controls select {
+  color: #e0c99f;
+  border: 1px solid #6b5b42;
+  background: #101520;
+  padding: 9px 12px;
+  border-radius: 2px;
+}
+.optical-controls label { display: flex; align-items: center; gap: 8px; }
+.optical-controls label span { color: #a99779; font-size: 10px; }
+.optical-controls select { font: 16px Georgia, serif; }
+.optical-controls button:hover, .optical-controls select:hover { border-color: #d0ad72; }
+.phase-telescope .section-panel { z-index: 2; bottom: 15%; }
+@media (max-width: 700px) {
+  .telescope-action { top: 78px; right: 23px; }
+  .optical-header { top: 20px; left: 18px; right: 18px; }
+  .optical-header .quiet-button { padding: 9px; font-size: 10px; }
+  .optical-controls { gap: 6px; bottom: 18px; }
+  .optical-controls label span { display: none; }
+  .optical-controls button, .optical-controls select { padding: 8px; }
+  .optical-read { font-size: 11px; }
+  .phase-telescope .section-panel { bottom: 24px; right: 18px; width: calc(100% - 36px); }
 }

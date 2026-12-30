@@ -42,9 +42,12 @@ export function createStars() {
       varying float brightness;
       void main() {
         vColor = color;
-        brightness = .83 + .035 * sin(time * .4 + phase);
+        float brightStar = step(3.0, starSize);
+        float shimmer = sin(time * .4 + phase);
+        float glint = pow(max(0.0, sin(time * .62 + phase * 7.0)), 12.0);
+        brightness = .81 + .025 * shimmer + brightStar * .14 * glint;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = starSize * pixelRatio;
+        gl_PointSize = starSize * pixelRatio * (1.0 + brightStar * .08 * glint);
       }
     `,
     fragmentShader: `

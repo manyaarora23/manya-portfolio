@@ -3,22 +3,9 @@ import * as THREE from 'three'
 import { createTower } from './tower'
 import { sections } from './sections'
 import { constellations, constellationPositions, createConstellationMeshes } from './constellations'
-
-const clamp = t => Math.max(0, Math.min(1, t))
-const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-const ENTRY = 5.5
-const TOUR = 30
-
-function panorama(t) {
-  const ramp = .16
-  const area = value => {
-    const u = value / ramp
-    return ramp * (u * u * u - .5 * u * u * u * u)
-  }
-  if (t < ramp) return area(t) / (1 - ramp)
-  if (t > 1 - ramp) return 1 - area(1 - t) / (1 - ramp)
-  return (t - ramp / 2) / (1 - ramp)
-}
+import { smoothMove, entryPose, revealPose, ENTRY_DURATION, REVEAL_DURATION } from './cameraMotion'
+import { TOWER_Y, TOWER_Z, DOOR_Z, VIEW_START, VIEW_YAW, VIEW_PITCH } from './layout'
+import { createEyepiece, opticalBlend } from './eyepiece'
 
 function disposeScene(scene) {
   const geometries = new Set(), materials = new Set(), textures = new Set()
@@ -49,7 +36,7 @@ function captureEnvironment(renderer, scene) {
     })
     target = new THREE.WebGLCubeRenderTarget(128)
     const camera = new THREE.CubeCamera(.1, 120, target)
-    camera.position.set(0, 2, 0)
+    camera.position.set(0, TOWER_Y + 2, TOWER_Z)
     camera.update(renderer, scene)
     generator = new THREE.PMREMGenerator(renderer)
     const environment = generator.fromCubemap(target.texture)
@@ -72,13 +59,13 @@ function captureEnvironment(renderer, scene) {
   }
 }
 
-export default function SceneCanvas({ phase, setPhase, selected, onSelect, onStep, returnToOrigin, reduced, onFailure }) {
+export default function SceneCanvas({ phase, setPhase, selected, onSelect, onStep, returnToOrigin, reduced, onFailure, opticalIndex, onTelescope, scrollProgress, onApproach }) {
   const host = useRef(null)
-  const live = useRef({ phase, selected, reduced, returnToOrigin })
-  const callbacks = useRef({ setPhase, onFailure, onStep })
+  const live = useRef({ phase, selected, reduced, returnToOrigin, opticalIndex, scrollProgress })
+  const callbacks = useRef({ setPhase, onFailure, onStep, onTelescope, onApproach })
   const hovered = useRef(-1)
-  useEffect(() => { live.current = { phase, selected, reduced, returnToOrigin } }, [phase, selected, reduced, returnToOrigin])
-  useEffect(() => { callbacks.current = { setPhase, onFailure, onStep } }, [setPhase, onFailure, onStep])
+  useEffect(() => { live.current = { phase, selected, reduced, returnToOrigin, opticalIndex, scrollProgress } }, [phase, selected, reduced, returnToOrigin, opticalIndex, scrollProgress])
+  useEffect(() => { callbacks.current = { setPhase, onFailure, onStep, onTelescope, onApproach } }, [setPhase, onFailure, onStep, onTelescope, onApproach])
 
   useEffect(() => {
     const element = host.current
@@ -98,17 +85,29 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
       callbacks.current.onFailure()
       return
     }
-    const { scene, doors, stars: skyStars, glowMap } = world
+    const { scene, doors, stars: skyStars, instrumentRotors, glowMap, eyepiece } = world
     const environment = captureEnvironment(renderer, scene)
     const constellationGroup = new THREE.Group()
     scene.add(constellationGroup)
     const shapes = createConstellationMeshes(constellationGroup, glowMap)
     const camera = new THREE.PerspectiveCamera(68, 1, .08, 120)
+    const optics = createEyepiece(constellations, Math.min(window.devicePixelRatio, 1.6))
+    const eye = new THREE.Vector3().setFromMatrixPosition(eyepiece.matrixWorld)
+    const axis = new THREE.Vector3(1, 0, 0).transformDirection(eyepiece.matrixWorld)
+    const eyeCamera = eye.clone().addScaledVector(axis, -.42)
+    const eyeRotation = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().lookAt(eyeCamera, eyeCamera.clone().add(axis), new THREE.Vector3(0, 1, 0))
+    )
+    const pick = new THREE.Raycaster(), pointer = new THREE.Vector2()
+    const telescopeTarget = new THREE.Sphere(eye.clone().addScaledVector(axis, .55), 1)
+    let savedView = null, opticalProgress = 0, opticalTime = 0
+    let region = 0, previousRegion = 0, adjustment = 1
     const anchors = Array.from(element.querySelectorAll('.constellation-link'))
     const projected = new THREE.Vector3(), point = new THREE.Vector3()
     const direction = new THREE.Vector3(), lookAt = new THREE.Vector3()
     const focusDirection = new THREE.Vector3(0, .16, -1).normalize()
     const right = new THREE.Vector3(), upVector = new THREE.Vector3(0, 1, 0)
+    const rotorTurn = new THREE.Quaternion()
     let width = 1, height = 1
     const resize = () => {
       width = element.clientWidth || 1
@@ -116,16 +115,17 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
       renderer.setSize(width, height)
       camera.aspect = width / height
       camera.updateProjectionMatrix()
+      optics.resize(width / height)
     }
     observer = new ResizeObserver(resize)
     observer.observe(element)
     resize()
 
     let lastPhase = '', phaseStart = 0, previous = 0
-    let yaw = 0, pitch = .16, viewYaw = 0, viewPitch = .16, drag = null, focus = 0, focusIndex = -1
+    let yaw = VIEW_YAW, pitch = VIEW_PITCH, viewYaw = VIEW_YAW, viewPitch = VIEW_PITCH, drag = null, focus = 0, focusIndex = -1
     let lastReturn = live.current.returnToOrigin, returning = false
     const down = event => {
-      if (!['ready', 'section'].includes(live.current.phase) || event.target !== renderer.domElement) return
+      if (!['ready', 'section', 'telescope'].includes(live.current.phase) || event.target !== renderer.domElement) return
       drag = { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, touch: event.pointerType === 'touch', mode: null }
       renderer.domElement.setPointerCapture(event.pointerId)
       renderer.domElement.classList.add('dragging')
@@ -137,14 +137,29 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
         if (Math.hypot(dx, dy) < 12) return
         drag.mode = Math.abs(dy) > Math.abs(dx) ? 'scroll' : 'look'
       }
-      if (drag.mode === 'scroll' || live.current.phase !== 'ready') return
+      if (drag.mode === 'scroll') {
+        if (live.current.phase === 'ready') {
+          callbacks.current.onApproach(drag.y - event.clientY)
+          drag.scrubbed = true
+          drag.y = event.clientY
+        }
+        return
+      }
+      if (live.current.phase !== 'ready' || live.current.scrollProgress !== null) return
       yaw -= (event.clientX - drag.x) * .003
       pitch = Math.max(-.62, Math.min(.85, pitch + (event.clientY - drag.y) * .003))
       drag.x = event.clientX
       drag.y = event.clientY
     }
     const up = event => {
-      if (drag?.mode === 'scroll' && event.type === 'pointerup') {
+      if (drag && event.type === 'pointerup' && live.current.phase === 'ready' &&
+        Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) {
+        const bounds = renderer.domElement.getBoundingClientRect()
+        pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, -(event.clientY - bounds.top) / bounds.height * 2 + 1)
+        pick.setFromCamera(pointer, camera)
+        if (pick.ray.intersectsSphere(telescopeTarget)) callbacks.current.onTelescope()
+      }
+      if (drag?.mode === 'scroll' && !drag.scrubbed && event.type === 'pointerup') {
         const distance = drag.startY - event.clientY
         if (Math.abs(distance) > 55) callbacks.current.onStep(Math.sign(distance))
       }
@@ -152,7 +167,7 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
       renderer.domElement.classList.remove('dragging')
     }
     const keys = event => {
-      if (live.current.phase !== 'ready' || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return
+      if (live.current.phase !== 'ready' || live.current.scrollProgress !== null || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) event.preventDefault()
       if (event.key === 'ArrowLeft') yaw += .12
       if (event.key === 'ArrowRight') yaw -= .12
@@ -168,49 +183,77 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
       const delta = previous ? Math.min((time - previous) / 1000, .15) : 0
       previous = time
       const current = live.current
+      const observing = current.phase === 'telescope'
+      const scrubbing = current.scrollProgress !== null && (current.phase === 'ready' || observing)
+      if ((observing || scrubbing) && !savedView) {
+        savedView = { position: camera.position.clone(), rotation: camera.quaternion.clone() }
+        opticalTime = 0
+        region = current.opticalIndex; previousRegion = region; adjustment = 1
+      }
+      if (observing && lastPhase !== 'telescope') {
+        opticalTime = current.scrollProgress === 1 ? 1.15 : 0
+      }
+      if (observing) {
+        if (opticalProgress >= .98 || current.reduced) opticalTime += delta
+        if (region !== current.opticalIndex) {
+          previousRegion = region
+          region = current.opticalIndex
+          adjustment = 0
+          opticalTime = 0
+        }
+        adjustment = Math.min(1, adjustment + delta / 1.35)
+      }
+      opticalProgress = scrubbing ? (current.reduced ? Number(current.scrollProgress === 1) :
+        THREE.MathUtils.damp(opticalProgress, current.scrollProgress, 8, delta)) :
+        current.reduced ? Number(observing) :
+          THREE.MathUtils.clamp(opticalProgress + (observing ? 1 : -1) * delta / 1.65, 0, 1)
+      instrumentRotors.forEach(({ group, base, axis, speed }, index) => {
+        const angle = current.reduced ? 0 : index === 3 ? time / 1000 * speed : Math.sin(time / 1000 * speed) * .12
+        group.quaternion.copy(base).multiply(rotorTurn.setFromAxisAngle(axis, angle))
+      })
       if (current.returnToOrigin !== lastReturn) {
         lastReturn = current.returnToOrigin
-        yaw = viewYaw - Math.atan2(Math.sin(viewYaw), Math.cos(viewYaw))
-        pitch = .16
+        yaw = viewYaw - Math.atan2(Math.sin(viewYaw - VIEW_YAW), Math.cos(viewYaw - VIEW_YAW))
+        pitch = VIEW_PITCH
         returning = true
       }
       if (current.phase !== lastPhase) {
         lastPhase = current.phase
         phaseStart = time
         if (lastPhase === 'entrance') {
-          yaw = 0; viewYaw = 0; pitch = .16; viewPitch = .16; focus = 0; focusIndex = -1
+          yaw = VIEW_YAW; viewYaw = VIEW_YAW; pitch = VIEW_PITCH; viewPitch = VIEW_PITCH; focus = 0; focusIndex = -1
         }
       }
       const elapsed = (time - phaseStart) / 1000
       if (current.phase === 'entrance') {
-        camera.position.set(0, 2.85, camera.aspect < .8 ? 34 : 18.5)
-        camera.lookAt(lookAt.set(camera.aspect < .8 ? 0 : -1.8, 5.8, 2))
+        camera.position.set(0, 1.7, 37)
+        camera.lookAt(lookAt.set(0, 2.8, DOOR_Z))
         doors.forEach(door => { door.rotation.y = 0 })
       } else if (current.phase === 'opening') {
         if (current.reduced) callbacks.current.setPhase('ready')
-        const open = ease(clamp(elapsed / 3.6))
-        const travel = ease(clamp((elapsed - .55) / (ENTRY - .55)))
-        doors[0].rotation.y = open * Math.PI * .49
-        doors[1].rotation.y = -open * Math.PI * .49
-        camera.position.set(0, THREE.MathUtils.lerp(2.85, 1.7, travel), THREE.MathUtils.lerp(camera.aspect < .8 ? 34 : 18.5, 0, travel))
-        lookAt.set(THREE.MathUtils.lerp(camera.aspect < .8 ? 0 : -1.8, 0, travel), THREE.MathUtils.lerp(5.8, 2.4, travel), THREE.MathUtils.lerp(2, -6, travel))
-        camera.lookAt(lookAt)
-        if (elapsed >= ENTRY) callbacks.current.setPhase(current.reduced ? 'ready' : 'tour')
+        const pose = entryPose(elapsed)
+        doors[0].rotation.y = pose.doors * Math.PI * .49
+        doors[1].rotation.y = -pose.doors * Math.PI * .49
+        camera.position.fromArray(pose.position)
+        camera.lookAt(lookAt.fromArray(pose.target))
+        if (elapsed >= ENTRY_DURATION) callbacks.current.setPhase(current.reduced ? 'ready' : 'tour')
       } else if (current.phase === 'tour') {
-        const t = clamp(elapsed / TOUR), angle = panorama(t) * Math.PI * 2
+        const pose = revealPose(elapsed)
         doors[0].rotation.y = Math.PI * .49
         doors[1].rotation.y = -Math.PI * .49
-        camera.position.set(Math.sin(angle) * .08, 1.7, Math.cos(angle) * .08 - .08)
-        direction.set(-Math.sin(angle), .16 + Math.sin(t * Math.PI * 2) * .035, -Math.cos(angle))
-        camera.lookAt(lookAt.copy(camera.position).add(direction))
-        if (t >= 1 || current.reduced) callbacks.current.setPhase('ready')
+        camera.position.fromArray(pose.position)
+        camera.lookAt(lookAt.fromArray(pose.target))
+        if (elapsed >= REVEAL_DURATION || current.reduced) callbacks.current.setPhase('ready')
+      } else if (observing) {
+        doors[0].rotation.y = Math.PI * .49
+        doors[1].rotation.y = -Math.PI * .49
       } else {
         doors[0].rotation.y = Math.PI * .49
         doors[1].rotation.y = -Math.PI * .49
         const targetFocus = current.phase === 'section' && current.selected !== null ? 1 : 0
         if (targetFocus) focusIndex = current.selected
         focus = current.reduced ? targetFocus : THREE.MathUtils.damp(focus, targetFocus, 4, delta)
-        camera.position.set(0, 1.7, 0)
+        camera.position.fromArray(VIEW_START)
         const smoothing = current.reduced ? 1 : 1 - Math.exp(-(returning ? 2.5 : 10) * delta)
         viewYaw = THREE.MathUtils.lerp(viewYaw, yaw, smoothing)
         viewPitch = THREE.MathUtils.lerp(viewPitch, pitch, smoothing)
@@ -231,24 +274,34 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
         }
         camera.lookAt(lookAt.copy(camera.position).add(direction))
       }
+      if (savedView && opticalProgress > 0) {
+        const travel = scrubbing ? opticalProgress : smoothMove(opticalProgress)
+        camera.position.lerpVectors(savedView.position, eyeCamera, travel)
+        camera.position.y += Math.sin(Math.PI * travel) * .12
+        camera.quaternion.slerpQuaternions(savedView.rotation, eyeRotation, travel)
+      } else if (savedView && !observing) {
+        camera.position.copy(savedView.position)
+        camera.quaternion.copy(savedView.rotation)
+        savedView = null
+      }
       const exteriorFov = camera.aspect < .8 ? 68 : 58
       const fov = current.phase === 'entrance' ? exteriorFov :
-        current.phase === 'opening' ? THREE.MathUtils.lerp(exteriorFov, 68, ease(clamp(elapsed / ENTRY))) : 68 - focus * 40
+        current.phase === 'opening' ? THREE.MathUtils.lerp(exteriorFov, 68, smoothMove(elapsed / ENTRY_DURATION)) : 68 - focus * 40
       skyStars.material.uniforms.time.value = current.reduced ? 0 : time / 1000
       if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix() }
       camera.updateMatrixWorld()
-      const interactive = current.phase === 'ready' || current.phase === 'section'
+      const interactive = current.phase === 'ready' || current.phase === 'section' || current.phase === 'tour'
       constellationGroup.visible = interactive
       if (interactive) shapes.forEach(({ lines, glowMaterial, coreMaterial }, i) => {
         const active = current.selected === i || hovered.current === i
         const visibility = current.phase === 'section' && current.selected !== i ? 1 - focus * .97 : 1
-        lines.material.opacity = (active ? .85 : .24) * visibility
-        glowMaterial.opacity = (active ? .8 : .4) * visibility
+        lines.material.opacity = (active ? .9 : .5) * visibility
+        glowMaterial.opacity = (active ? .85 : .55) * visibility
         coreMaterial.opacity = visibility
       })
       anchors.forEach((anchor, i) => {
         projected.copy(constellationPositions[i].center).project(camera)
-        const visible = current.phase === 'ready' && projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < .94 && Math.abs(projected.y) < .9
+        const visible = current.phase === 'ready' && (current.scrollProgress ?? 0) < .15 && projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < .94 && Math.abs(projected.y) < .9
         anchor.style.visibility = visible ? 'visible' : 'hidden'
         if (!visible) return
         anchor.style.left = `${(projected.x * .5 + .5) * width}px`
@@ -262,7 +315,18 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
         anchor.style.width = `${Math.max(48, (maxX - minX) * width / 2 + 20)}px`
         anchor.style.height = `${Math.max(48, (maxY - minY) * height / 2 + 20)}px`
       })
-      renderer.render(scene, camera)
+      const lensOpacity = opticalBlend(opticalProgress)
+      if (lensOpacity < .999) renderer.render(scene, camera)
+      if (lensOpacity > 0) {
+        optics.update({
+          index: region, previous: previousRegion, adjustment: current.reduced ? 1 : adjustment,
+          reveal: current.reduced ? 1 : THREE.MathUtils.clamp((opticalTime - 1.15) / 2, 0, 1), opacity: lensOpacity,
+        })
+        renderer.autoClear = lensOpacity >= .999
+        if (!renderer.autoClear) renderer.clearDepth()
+        renderer.render(optics.scene, optics.camera)
+        renderer.autoClear = true
+      }
       frame = requestAnimationFrame(render)
     }
     frame = requestAnimationFrame(render)
@@ -276,6 +340,7 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
       renderer.domElement.removeEventListener('pointercancel', up)
       renderer.domElement.remove()
       disposeScene(scene)
+      disposeScene(optics.scene)
       environment?.dispose()
       renderer.dispose()
     }

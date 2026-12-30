@@ -80,6 +80,38 @@ export function woodTexture() {
   })
 }
 
+// Radially laid timber boards for the observatory's circular instrument floor.
+export function radialTimberTexture() {
+  return canvasTexture(1024, 1024, (ctx, w, h) => {
+    const random = seeded(913), center = w / 2, count = 96
+    const polar = (r, a) => [center + Math.cos(a) * r, center + Math.sin(a) * r]
+    ctx.fillStyle = '#30251f'
+    ctx.fillRect(0, 0, w, h)
+    for (let i = 0; i < count; i++) {
+      const a = i * Math.PI * 2 / count, b = (i + 1) * Math.PI * 2 / count
+      const shade = 65 + random() * 22
+      ctx.beginPath()
+      ctx.moveTo(center, center)
+      ctx.arc(center, center, 730, a + .0015, b - .0015)
+      ctx.closePath()
+      ctx.fillStyle = `rgb(${shade + 15},${shade},${shade - 8})`
+      ctx.fill()
+      for (let j = 0; j < 28; j++) {
+        const angle = a + (b - a) * random(), start = 35 + random() * 620
+        const p = polar(start, angle), q = polar(start + 15 + random() * 90, angle + (random() - .5) * .007)
+        ctx.strokeStyle = random() > .5 ? 'rgba(177,141,106,.15)' : 'rgba(22,15,12,.24)'
+        ctx.lineWidth = .6 + random()
+        ctx.beginPath(); ctx.moveTo(...p); ctx.lineTo(...q); ctx.stroke()
+      }
+      for (const r of [175 + (i % 3) * 25, 365 + (i % 4) * 23]) {
+        ctx.strokeStyle = '#32261f'
+        ctx.lineWidth = 1.8
+        ctx.beginPath(); ctx.arc(center, center, r, a, b); ctx.stroke()
+      }
+    }
+  }, false)
+}
+
 export function skyTexture() {
   return canvasTexture(1024, 512, (ctx, w, h) => {
     const hash = (x, y) => {
