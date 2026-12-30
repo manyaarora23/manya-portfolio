@@ -59,13 +59,13 @@ function captureEnvironment(renderer, scene) {
   }
 }
 
-export default function SceneCanvas({ phase, setPhase, selected, onSelect, onStep, returnToOrigin, reduced, onFailure, opticalIndex, onTelescope, scrollProgress, onApproach }) {
+export default function SceneCanvas({ phase, setPhase, selected, onSelect, onStep, returnToOrigin, reduced, onFailure, opticalIndex, onTelescope, scrollProgress, onApproach, onDoorsOpening }) {
   const host = useRef(null)
   const live = useRef({ phase, selected, reduced, returnToOrigin, opticalIndex, scrollProgress })
-  const callbacks = useRef({ setPhase, onFailure, onStep, onTelescope, onApproach })
+  const callbacks = useRef({ setPhase, onFailure, onStep, onTelescope, onApproach, onDoorsOpening })
   const hovered = useRef(-1)
   useEffect(() => { live.current = { phase, selected, reduced, returnToOrigin, opticalIndex, scrollProgress } }, [phase, selected, reduced, returnToOrigin, opticalIndex, scrollProgress])
-  useEffect(() => { callbacks.current = { setPhase, onFailure, onStep, onTelescope, onApproach } }, [setPhase, onFailure, onStep, onTelescope, onApproach])
+  useEffect(() => { callbacks.current = { setPhase, onFailure, onStep, onTelescope, onApproach, onDoorsOpening } }, [setPhase, onFailure, onStep, onTelescope, onApproach, onDoorsOpening])
 
   useEffect(() => {
     const element = host.current
@@ -121,7 +121,7 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
     observer.observe(element)
     resize()
 
-    let lastPhase = '', phaseStart = 0, previous = 0
+    let lastPhase = '', phaseStart = 0, previous = 0, doorCueSent = false
     let yaw = VIEW_YAW, pitch = VIEW_PITCH, viewYaw = VIEW_YAW, viewPitch = VIEW_PITCH, drag = null, focus = 0, focusIndex = -1
     let lastReturn = live.current.returnToOrigin, returning = false
     const down = event => {
@@ -221,6 +221,7 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
         lastPhase = current.phase
         phaseStart = time
         if (lastPhase === 'entrance') {
+          doorCueSent = false
           yaw = VIEW_YAW; viewYaw = VIEW_YAW; pitch = VIEW_PITCH; viewPitch = VIEW_PITCH; focus = 0; focusIndex = -1
         }
       }
@@ -232,6 +233,10 @@ export default function SceneCanvas({ phase, setPhase, selected, onSelect, onSte
       } else if (current.phase === 'opening') {
         if (current.reduced) callbacks.current.setPhase('ready')
         const pose = entryPose(elapsed)
+        if (pose.doors > 0 && !doorCueSent) {
+          doorCueSent = true
+          callbacks.current.onDoorsOpening()
+        }
         doors[0].rotation.y = pose.doors * Math.PI * .49
         doors[1].rotation.y = -pose.doors * Math.PI * .49
         camera.position.fromArray(pose.position)

@@ -1,0 +1,45 @@
+.music-controls {
+  position: absolute;
+  z-index: 5;
+  top: clamp(92px, 14vh, 150px);
+  left: clamp(32px, 5vw, 88px);
+  color: #dbc8a2;
+  font-size: 12px;
+}
+.music-buttons {
+  display: flex;
+  align-items: stretch;
+  width: fit-content;
+  border: 1px solid #756449;
+  border-radius: 3px;
+  background: rgba(12, 19, 31, .78);
+}
+.music-buttons button {
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+.music-buttons button:hover { background: rgba(154, 124, 77, .18); }
+.music-toggle { display: flex; align-items: center; gap: 7px; padding: 7px 10px; }
+.music-toggle svg { width: 17px; height: 17px; }
+.music-settings { padding: 4px 9px; border-left: 1px solid #756449 !important; font-size: 17px; }
+.music-retry { padding: 7px; text-decoration: underline; }
+.music-panel {
+  margin-top: 8px;
+  width: 205px;
+  padding: 14px;
+  background: rgba(12, 19, 31, .97);
+  border: 1px solid #756449;
+  box-shadow: 0 8px 24px #05091199;
+}
+.music-panel label { display: block; margin-bottom: 12px; }
+.music-panel label:last-child { margin-bottom: 0; }
+.music-panel label span { float: right; color: #b6a789; }
+.music-panel input, .music-panel select { display: block; width: 100%; margin-top: 7px; accent-color: #c4a46e; }
+.music-panel select { background: #171e2b; color: #e0c99f; border: 1px solid #756449; padding: 6px; }
+.music-panel p { color: #bdb5a7; font-size: 11px; line-height: 1.4; margin: 8px 0 0; }
+.music-panel :focus-visible { outline: 2px solid #efd19a; outline-offset: 3px; }
+@media (max-width: 700px) {
+  .music-controls { left: 23px; top: 76px; }
+  .phase-telescope .music-controls { top: 74px; }
+}

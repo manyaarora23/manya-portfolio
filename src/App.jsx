@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { constellationInfo, sections } from './scene/sections'
 import { ENTRY_DURATION, REVEAL_DURATION, advanceApproach } from './scene/cameraMotion'
+import { useObservatoryMusic } from './audio/useObservatoryMusic'
+import MusicControls from './components/MusicControls'
 import './App.css'
 
 const SceneCanvas = lazy(() => import('./scene/SceneCanvas'))
@@ -50,6 +52,7 @@ function FallbackScene({ phase, onSelect }) {
 }
 
 function App() {
+  const music = useObservatoryMusic()
   const [phase, setPhase] = useState('entrance')
   const [selected, setSelected] = useState(null)
   const [failed, setFailed] = useState(false)
@@ -160,6 +163,7 @@ function App() {
   useEffect(() => {
     let total = 0, locked = false, timer
     const wheel = event => {
+      if (event.target.closest?.('.music-controls')) return
       if (event.ctrlKey || !['ready', 'section', 'telescope'].includes(navigation.current.phase)) return
       event.preventDefault()
       clearTimeout(timer)
@@ -226,6 +230,10 @@ function App() {
   }, [phase, indexOpen, closeSection, skip, opticalPanel, exitTelescope, stepOptical])
 
   const enter = () => {
+    if (!failed) {
+      music.prepare()
+      if (reduced) music.activate()
+    }
     if (reduced || failed) skip()
     else setPhase('opening')
   }
@@ -243,10 +251,11 @@ function App() {
   return <main className={`experience phase-${phase} ${scrollProgress > .15 && phase === 'ready' ? 'is-approaching' : ''} ${reduced ? 'reduced-motion' : ''}`}>
     {failed ? <FallbackScene phase={phase} onSelect={select} /> :
       <Suspense fallback={<div className="scene-loading" role="status">Preparing the observatory</div>}>
-        <SceneCanvas phase={phase} setPhase={setPhase} selected={selected} onSelect={select} onStep={step} returnToOrigin={returnToOrigin} reduced={reduced} onFailure={onFailure} opticalIndex={opticalIndex} onTelescope={openTelescope} scrollProgress={scrollProgress} onApproach={approach} />
+        <SceneCanvas phase={phase} setPhase={setPhase} selected={selected} onSelect={select} onStep={step} returnToOrigin={returnToOrigin} reduced={reduced} onFailure={onFailure} opticalIndex={opticalIndex} onTelescope={openTelescope} scrollProgress={scrollProgress} onApproach={approach} onDoorsOpening={music.activate} />
       </Suspense>}
     <div className="cinema-shade" aria-hidden="true" />
     <div className="corner-frame" aria-hidden="true"><i /><i /><i /><i /></div>
+    <MusicControls music={music} />
     {phase !== 'telescope' && <header className="experience-header">
       <div className="identity"><CelestialMark /><span>Manya <small>Portfolio</small></span></div>
       {!inside ? <button className="quiet-button" onClick={skip} type="button">Skip intro <span>↗</span></button> :
